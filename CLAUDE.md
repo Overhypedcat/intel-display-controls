@@ -6,7 +6,7 @@ Shared context for every session working on this project. The owner's global rul
 
 A desktop app for GNOME on Wayland that offers every picture setting the Intel graphics driver has, per monitor: saturation, hue, warmth, light and signal settings. It replaces what the owner used in Intel's graphics app on Windows; saturation is the setting they missed. `ante.md` is the plan and the spec.
 
-**State:** built, and confirmed by the owner on their laptop with its built-in panel (2026-12-30). Public on GitHub: https://github.com/Overhypedcat/intel-display-controls. Commits use GitHub's private address (`git config user.email` of this repository), not the global one; set it again in a new clone.
+**State:** built, and confirmed by the owner on their laptop, with its built-in panel and with an external monitor (2026-12-30). Public on GitHub: https://github.com/Overhypedcat/intel-display-controls. Commits use GitHub's private address (`git config user.email` of this repository), not the global one; set it again in a new clone.
 
 ## Build, test, install
 
@@ -86,7 +86,7 @@ Never open `/dev/dri/cardN` while no program is its master: the opener becomes t
 
 ### Not proven yet
 
-- External monitors, their settings (aspect ratio, content type, audio) and variable refresh rate: no such monitor was connected.
+- Variable refresh rate.
 - Sleep and wake, Night Light fading and Lower Brightness at the same time.
 - The `xe` driver, and a second graphics card.
 

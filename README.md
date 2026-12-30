@@ -52,7 +52,7 @@ What the service does and why something failed is in its log: `journalctl -u int
 
 ## Notes
 
-- Tested with GNOME 51 on Fedora 45 and Alder Lake graphics (`i915`) with a built-in panel. The `xe` driver is not tested yet.
+- Tested with GNOME 51 on Fedora 45 and Alder Lake graphics (`i915`) with a built-in panel and an external monitor. The `xe` driver is not tested yet.
 - Screenshots do not show the changed colors, because they are applied after GNOME has drawn the picture.
 - Reset the monitors before removing the package. Otherwise the last picture stays until the next login.
 - Removing the package also deletes the saved settings.

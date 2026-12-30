@@ -13,7 +13,7 @@
 > - `## Screens` sketches each page on a frame of `frame` pixels: shapes at `x,y` with size `WxH`, later ones drawn on top, a shape inside another listed under it. The sketch is a reference: build the page responsive, as each shape's text and `note` say.
 > - In a screen, `-> P5` goes to page P5, or opens it if it is a dialog, sheet or pop-up; `=> P7` sends to part P7; `-> close` closes the dialog it is on.
 
-Status: built and confirmed by the owner (2026-12-30). Proven on the target laptop with its built-in panel. Not tested on hardware: external monitors, variable refresh rate, the xe driver. CLAUDE.md holds the evidence and the reasons behind the plan.
+Status: built and confirmed by the owner (2026-12-30). Proven on the target laptop with its built-in panel. The owner confirmed an external monitor too. Not tested on hardware: variable refresh rate, the xe driver. CLAUDE.md holds the evidence and the reasons behind the plan.
 
 ## Overview
 A simple desktop app for Linux that offers, per monitor, every picture setting the Intel graphics driver has: saturation, hue, warmth, brightness, contrast, gamma and the signal options of the monitor. It does what Intel's graphics app does on Windows. Changes show at once, survive login, sleep and monitor changes, and can always be undone.
