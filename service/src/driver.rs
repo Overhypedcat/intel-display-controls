@@ -200,8 +200,8 @@ impl Driver {
     }
 }
 
-/// Two monitors of one model without serial numbers are told apart by where
-/// they are plugged in.
+/// Monitors that claim the same serial number are told apart by where they are
+/// plugged in.
 fn make_ids_unique(displays: &mut [Display]) {
     let mut count = HashMap::<String, u32>::new();
     for d in displays.iter() {
@@ -251,7 +251,11 @@ impl Reader {
             };
             let mut display = Display {
                 name: identity.as_ref().map_or(connector.clone(), |i| i.name.clone()),
-                id: identity.map_or(String::new(), |i| i.id),
+                // Without a serial number the connector always belongs to the id, so
+                // that it does not depend on which other monitors are there.
+                id: identity.map_or(String::new(), |i| {
+                    if i.has_serial || i.id.is_empty() { i.id } else { format!("{}@{connector}", i.id) }
+                }),
                 connector,
                 ..Default::default()
             };
@@ -419,7 +423,13 @@ fn gnome_connection(user: u32, device: u64) -> Result<Option<Card>, String> {
 }
 
 fn is_gnome_shell(process: &Path) -> bool {
-    fs::read_link(process.join("exe")).is_ok_and(|exe| exe == Path::new(GNOME_SHELL))
+    fs::read_link(process.join("exe")).is_ok_and(|exe| is_gnome_shell_program(&exe))
+}
+
+/// The kernel marks a program whose file was replaced by an update. The old one
+/// keeps running until the next login and still controls the display.
+fn is_gnome_shell_program(exe: &Path) -> bool {
+    exe.to_str().is_some_and(|e| e.strip_suffix(" (deleted)").unwrap_or(e) == GNOME_SHELL)
 }
 
 #[cfg(test)]
@@ -436,6 +446,13 @@ mod tests {
         make_ids_unique(&mut d);
         let ids: Vec<_> = d.iter().map(|d| d.id.as_str()).collect();
         assert_eq!(ids, ["A@DP-1", "A@DP-2", "B", "HDMI-1"]);
+    }
+
+    #[test]
+    fn an_updated_gnome_shell_is_still_recognized() {
+        let is = |p: &str| is_gnome_shell_program(Path::new(p));
+        assert!(is("/usr/bin/gnome-shell") && is("/usr/bin/gnome-shell (deleted)"));
+        assert!(!is("/tmp/gnome-shell") && !is("/usr/bin/gnome-shell-extension-tool"));
     }
 
     #[test]

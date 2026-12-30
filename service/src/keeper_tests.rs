@@ -273,7 +273,7 @@ fn a_trial_without_an_answer_goes_back() {
     assert_eq!(t.world.read(|w| w.disk.originals["PANEL"]["depth"]), 12, "saved beforehand");
     t.seconds(14);
     assert_eq!(t.world.number("depth"), 8);
-    t.seconds(1);
+    t.seconds(2);
     assert_eq!(t.world.number("depth"), 12);
     t.seconds(1);
     assert_eq!(t.world.read(|w| w.disk.clone()), Saved::default());
@@ -405,4 +405,49 @@ fn a_failed_save_is_reported_and_retried() {
     t.seconds(70);
     assert!(t.ask(Request::State).unwrap().problems.is_empty());
     assert_eq!(t.world.read(|w| w.disk.users.len()), 1);
+}
+
+#[test]
+fn four_quick_clears_do_not_delay_the_picture() {
+    let mut t = Test::new();
+    t.set("saturation", 150.0).unwrap();
+    for _ in 0..4 {
+        t.seconds(6);
+        t.world.change(|w| w.displays[0].matrix = Some(None));
+    }
+    t.seconds(4);
+    assert!(t.world.matrix().is_some());
+    assert!(t.ask(Request::State).unwrap().problems.is_empty());
+}
+
+#[test]
+fn values_below_zero_stay_apart() {
+    let mut t = Test::new();
+    let (dvi, off) = (-2i64 as u64, -1i64 as u64);
+    let choices = [(dvi, "dvi"), (off, "off"), (0, "auto"), (1, "on")];
+    let choices = choices.map(|(v, n)| (v, n.to_owned())).to_vec();
+    t.world.change(|w| {
+        w.displays[0].numbers.insert("audio", Number { value: 0, choices });
+    });
+    for (value, raw, name) in [(-2.0, dvi, "dvi"), (-1.0, off, "off")] {
+        let attempt = Request::Try { monitor: "PANEL".into(), key: "audio".into(), value };
+        let report = t.ask(attempt).unwrap();
+        assert_eq!((t.world.number("audio"), report.trial[0].value_name.as_str()), (raw, name));
+        let settle = Request::Settle { trial: report.trial[0].id, keep: true };
+        t.ask(settle).unwrap();
+        t.seconds(1);
+        assert_eq!(t.world.number("audio"), raw);
+    }
+    t.reset();
+    assert_eq!(t.world.number("audio"), 0);
+}
+
+#[test]
+fn keep_counts_for_as_long_as_the_question_is_open() {
+    let mut t = Test::new();
+    let id = t.try_depth(8.0).unwrap().trial[0].id;
+    t.now += Duration::from_secs(16);
+    t.ask(Request::Settle { trial: id, keep: true }).unwrap();
+    t.seconds(5);
+    assert_eq!(t.world.number("depth"), 8);
 }

@@ -205,7 +205,8 @@ impl Keeper {
         let display = self.display(monitor)?;
         let choice = check_choice(display, key, value)?;
         let before = display.numbers[choice.key].value;
-        if before == value as u64 {
+        let value = from_message(value);
+        if before == value {
             return Ok(());
         }
         // On disk first: should the computer have to be switched off now, the
@@ -217,8 +218,9 @@ impl Keeper {
             return Err(problem.clone());
         }
         let connector = self.display(monitor)?.connector.clone();
+        let started = Instant::now();
         self.hardware
-            .apply(user, &connector, &[Change::Number(choice.key, value as u64)])
+            .apply(user, &connector, &[Change::Number(choice.key, value)])
             .map_err(|e| format!("{} could not be changed: {e}", choice.label))?;
         self.attempts.remove(&(monitor.to_owned(), Half::Signal));
         self.last_trial = self.last_trial.wrapping_add(1);
@@ -227,8 +229,9 @@ impl Keeper {
             user,
             monitor: monitor.to_owned(),
             key: choice.key,
-            value: value as u64,
-            until: now + Duration::from_secs(TRIAL_SECONDS.into()),
+            value,
+            // Setting up the picture again takes a second the user cannot use.
+            until: now + started.elapsed() + Duration::from_secs(TRIAL_SECONDS.into()),
         });
         self.look(now);
         Ok(())
@@ -237,8 +240,8 @@ impl Keeper {
     fn settle(&mut self, id: u32, keep: bool, now: Instant) -> Result<(), String> {
         // A late or repeated answer has nothing left to decide.
         let Some(trial) = self.trial.take_if(|t| t.id == id) else { return Ok(()) };
-        if keep && now < trial.until {
-            self.want(trial.user, &trial.monitor, trial.key, trial.value as f64, now);
+        if keep {
+            self.want(trial.user, &trial.monitor, trial.key, to_message(trial.value), now);
             self.save();
         }
         self.reconcile(now);
@@ -263,7 +266,7 @@ impl Keeper {
             Some(slider) => values.insert(key.to_owned(), slider.snap(value)),
             None => {
                 let original = self.saved.originals.get(monitor).and_then(|o| o.get(key));
-                if original == Some(&(value as u64)) {
+                if original == Some(&from_message(value)) {
                     values.remove(key)
                 } else {
                     values.insert(key.to_owned(), value)
@@ -370,7 +373,7 @@ impl Keeper {
             let original = self.saved.originals.get(&id).and_then(|o| o.get(*key)).copied();
             let target = on_trial
                 .map(|t| t.value)
-                .or_else(|| wanted.get(*key).map(|v| *v as u64))
+                .or_else(|| wanted.get(*key).map(|v| from_message(*v)))
                 .or(original);
             let Some(target) = target.filter(|t| *t != number.value) else { continue };
             if original.is_none() {
@@ -418,13 +421,13 @@ impl Keeper {
             return false;
         }
         // `set` starts with fresh attempts, so an earlier success means that
-        // the same values were removed by someone else.
-        if state.applied.is_some_and(|a| now < a + UNDONE_WITHIN) {
+        // the same values were removed by someone else. Each success counts
+        // once: after a pause comes a real attempt.
+        if state.applied.take().is_some_and(|a| now < a + UNDONE_WITHIN) {
             state.undone += 1;
             eprintln!("{what} on {} was undone {} times", display.connector, state.undone);
             if state.undone > UNDONE_TOLERATED {
                 state.wait_until = Some(now + pause(state.undone - UNDONE_TOLERATED));
-                state.applied = Some(now);
                 state.problem = Some(format!(
                     "{what}: another program keeps changing it back. Trying again with longer pauses"
                 ));
@@ -524,7 +527,8 @@ impl Keeper {
             monitor: t.monitor.clone(),
             key: t.key.to_owned(),
             value_name: self.name_of(t),
-            seconds_left: t.until.saturating_duration_since(now).as_secs_f64().ceil() as u32,
+            seconds_left: (t.until.saturating_duration_since(now).as_secs_f64().ceil() as u32)
+                .min(TRIAL_SECONDS),
         });
         let failed = self.attempts.values().filter_map(|a| a.problem.clone());
         Report {
@@ -561,11 +565,11 @@ impl Keeper {
             let Some(number) = display.numbers.get(choice.key) else { continue };
             settings.push(Setting {
                 key: choice.key.into(),
-                value: number.value as f64,
+                value: to_message(number.value),
                 choices: number
                     .choices
                     .iter()
-                    .map(|(value, name)| ChoiceValue { value: *value as f64, name: name.clone() })
+                    .map(|(value, name)| ChoiceValue { value: to_message(*value), name: name.clone() })
                     .collect(),
             });
         }
@@ -596,10 +600,20 @@ fn check_choice(
         .numbers
         .get(choice.key)
         .ok_or_else(|| format!("This monitor has no setting for {}", choice.label))?;
-    if !number.choices.iter().any(|(offered, _)| *offered as f64 == value) {
+    if !number.choices.iter().any(|(offered, _)| to_message(*offered) == value) {
         return Err(format!("This monitor does not offer {value} for {}", choice.label));
     }
     Ok(choice)
+}
+
+/// The driver counts some of its values below zero (sound: -2 and -1), which
+/// only fit into the number of a message with their sign.
+fn to_message(value: u64) -> f64 {
+    value as i64 as f64
+}
+
+fn from_message(value: f64) -> u64 {
+    value as i64 as u64
 }
 
 fn pause(count: u32) -> Duration {

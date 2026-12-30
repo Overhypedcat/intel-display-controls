@@ -21,6 +21,9 @@ A desktop app for GNOME on Wayland that offers every picture setting the Intel g
 - `service/`: `keeper.rs` is the state machine and the gate: every request and every check goes through it on one thread. `driver.rs` is the only code that touches the hardware, `session.rs` asks logind, `store.rs` saves, `bus.rs` is the D-Bus interface.
 - `app/`: `window.rs` (window, trial dialog, sending), `row.rs` (slider and choice), `gnome.rs` (settings GNOME owns), `service.rs` (client).
 - The service checks once a second instead of listening to events: nothing announces reliably that GNOME cleared the matrix. It sleeps completely while nothing is changed on any monitor.
+- A monitor without a serial number always has its connector in its id (`LGD-0739-00000000@eDP-1`), so the id never depends on which other monitors are connected.
+- After an update of GNOME Shell the running one shows up as `/usr/bin/gnome-shell (deleted)`; `driver.rs` accepts that.
+- Driver values travel as `f64`. Convert them with their sign (`to_message`, `from_message`): the sound setting uses -2 and -1.
 - `originals` in the settings file holds connector values from before the first change and is written before a trial starts, so a crash in a trial still goes back.
 
 ## Decisions by the owner

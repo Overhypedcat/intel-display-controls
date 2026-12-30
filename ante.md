@@ -115,7 +115,7 @@ A simple desktop app for Linux that offers, per monitor, every picture setting t
 - kind: database (structured persistent data the software stores and queries)
 - in: -
 - does: The chosen values of every user and monitor
-- records: Monitor settings: user, monitor identity (maker, model, serial; the connector when these are missing), setting, value\nOriginal values: monitor identity, connector setting, value before the first change
+- records: Monitor settings: user, monitor identity (maker, model, serial; with the connector when there is no serial), setting, value\nOriginal values: monitor identity, connector setting, value before the first change
 - lifetime: Until reset, or until the app is removed with its data
 - access: Only the display service writes it
 - tech.storage: One JSON file, /var/lib/intel-display-controls/settings.json
