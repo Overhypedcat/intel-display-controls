@@ -1,7 +1,7 @@
 //! What the app and the display service say to each other on the system bus.
 
 use serde::{Deserialize, Serialize};
-use zbus::zvariant::Type;
+use zbus::Type;
 
 pub const BUS_NAME: &str = "com.overhypedcat.IntelDisplayControls";
 pub const OBJECT_PATH: &str = "/com/overhypedcat/IntelDisplayControls";

@@ -6,13 +6,29 @@ Shared context for every session working on this project. The owner's global rul
 
 A desktop app for GNOME on Wayland that offers every picture setting the Intel graphics driver has, per monitor: saturation, hue, warmth, light and signal settings. It replaces what the owner used in Intel's graphics app on Windows; saturation is the setting they missed. `ante.md` is the plan and the spec.
 
-**State on 2026-12-30: planned, nothing is built.** There is no code, git repository or README yet. Build only when the owner asks, in the build order at the top of `ante.md`.
+**State:** built and tested on the owner's laptop with its built-in panel. GitHub: not pushed; the owner decides (see below).
+
+## Build, test, install
+
+- Unit tests: `cargo test`. The keeper runs against a pretend computer (`service/src/keeper_tests.rs`), no display is touched.
+- Package: `./packaging/build-rpm.sh` puts the RPM into `dist/`. Install it with `sudo dnf install ./dist/*.rpm` (`reinstall` for the same version). Installing enables and starts the service.
+- Log of the service: `journalctl -u intel-display-controls`. The app writes to stderr, so to the user journal when started from the desktop.
+- UI tests without touching the owner's desktop: run `gnome-shell --headless --unsafe-mode --virtual-monitor 1280x900 --no-x11 --wayland-display <name>` with its own `HOME`, `XDG_RUNTIME_DIR` and `dbus-daemon`, and give the app two more private buses with a pretend service and a pretend `org.gnome.Mutter.DisplayConfig`. Real input goes through `org.gnome.Mutter.RemoteDesktop` with a `ScreenCast` stream (needs `pipewire` in that session); turn off hot corners, and send one warm-up motion and key first, the first event of each new device is lost. Do not force `GSK_RENDERER=cairo`: it leaves dotted traces that the normal renderer does not.
+
+## Architecture
+
+- `core/`: `settings.rs` (every setting, range and name), `color.rs` (matrix and curve), `message.rs` (D-Bus types).
+- `service/`: `keeper.rs` is the state machine and the gate: every request and every check goes through it on one thread. `driver.rs` is the only code that touches the hardware, `session.rs` asks logind, `store.rs` saves, `bus.rs` is the D-Bus interface.
+- `app/`: `window.rs` (window, trial dialog, sending), `row.rs` (slider and choice), `gnome.rs` (settings GNOME owns), `service.rs` (client).
+- The service checks once a second instead of listening to events: nothing announces reliably that GNOME cleared the matrix. It sleeps completely while nothing is changed on any monitor.
+- `originals` in the settings file holds connector values from before the first change and is written before a trial starts, so a crash in a trial still goes back.
 
 ## Decisions by the owner
 
 - An app with a simple GUI, not a GNOME extension.
 - It offers everything the driver offers, including the settings GNOME already uses.
 - Lower Brightness (`~/Projects/lower_brightness`) must not be changed. The two must work side by side.
+- Push to GitHub as a public repository only after the owner has confirmed that the app works.
 
 ## Design decisions made while planning
 
@@ -24,7 +40,6 @@ These are proposals the owner has not commented on; change them for a good reaso
 - **Color range, color mode, variable refresh rate:** set through GNOME, never directly (see below).
 - **Trial of 15 seconds** for direct changes that can lose the picture. GNOME asks for confirmation itself for permanent changes made through it, so the app adds no second dialog there.
 - **Not a Flatpak:** the root service has to be installed on the system, so the plan is an RPM.
-- **Suggested layout:** a Cargo workspace with `app/` (GUI), `service/` (root service), `core/` (shared types and color math), `packaging/`.
 
 ### Driver settings deliberately left out
 
@@ -55,25 +70,30 @@ Only the DRM master may change display settings, and that is GNOME Shell. The se
 - As root through `sudo`: the driver accepted saturation 1.6, 1.8 and 0 (black and white) through `drmModeObjectSetProperty`. The matrix stayed for the full 10 seconds, and setting 0 restored the picture. No related log messages; GNOME kept running. The owner saw the change on the screen.
 - Without root, `pidfd_getfd` fails with "Operation not permitted" (`kernel.yama.ptrace_scope` is 1). That is why the service needs root; look at `CAP_SYS_PTRACE` to limit it.
 
-### Not proven yet: test before building on it
+- From a systemd service with SELinux enforcing (`unconfined_service_t`), with only `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH`. Without the second, `/proc/<pid>/fd` of the user cannot be listed.
+- `DEGAMMA_LUT` works. A falling curve and unequal channels are refused with `EINVAL`.
+- 91 matrix changes in 3 seconds without one `EBUSY`; a blocking commit takes about 29 ms (two frames).
+- `max bpc` needs `ALLOW_MODESET` and takes about a second; `scaling mode` and `SCALING_FILTER` pass the driver's test without it.
+- A color range changed through GNOME does clear the matrix, and the service restores it within a second.
 
-- The same from a systemd service, with SELinux enforcing. The test ran through `sudo`, in another SELinux domain.
-- `DEGAMMA_LUT`. No value has been written. i915 is reported to require a non-decreasing curve that is equal for all three channels. If it fails, leave out the Light group rather than touch `GAMMA_LUT`.
-- Connector settings. No value has been written. Some may need a full mode change: use an atomic commit, first with `DRM_MODE_ATOMIC_TEST_ONLY`.
-- Collisions with GNOME's own commits (`EBUSY`) while a slider is dragged. Retry a bounded number of times.
-- Sleep and wake, monitor changes, external monitors, Night Light fading, Lower Brightness at the same time.
+Never open `/dev/dri/cardN` while no program is its master: the opener becomes the master and locks GNOME out. `driver.rs` opens it only after it has found GNOME's master connection.
+
+### Not proven yet
+
+- External monitors, their settings (aspect ratio, content type, audio) and variable refresh rate: no such monitor was connected.
+- Sleep and wake, Night Light fading and Lower Brightness at the same time.
 - The `xe` driver, and a second graphics card.
 
 ## How GNOME treats settings changed from outside
 
-Read in the source of Mutter 51.2 (`src/backends/native`), not tested. **It does not adopt them.** It keeps its own values and writes those.
+Read in the source of Mutter 51.2 (`src/backends/native`). **It does not adopt them.** It keeps its own values and writes those.
 
 - `CTM`: with a gamma table available, GNOME never puts anything in the matrix, Night Light included. But it sends its own empty matrix when it sets up the monitors and when the session resumes (`meta_onscreen_native_invalidate`), which removes ours. Apply ours again afterwards.
 - `DEGAMMA_LUT`: GNOME reads it. The function that would write it has no caller.
 - `Broadcast RGB`, `max bpc`, `Colorspace`, HDR metadata: written at every mode set. When GNOME re-reads the hardware and finds a different value, it rebuilds the whole monitor setup.
 - A different `CTM` or curve found that way only makes it send `MonitorsChanged`. Do not answer that signal with an unconditional write, or the two may keep triggering each other: read first, and write only what differs.
-- `ApplyMonitorsConfig` on `org.gnome.Mutter.DisplayConfig` accepts `color-mode`, `rgb-range` and `underscanning` per monitor and stores them. It replaces the whole layout: start from `GetCurrentState` and change one value. How variable refresh rate is selected there still has to be looked up.
-- `max bpc` cannot be set that way, only through `maxbpc` in `monitors.xml`. GNOME writes it only if it is configured there. The plan is to set it directly.
+- `ApplyMonitorsConfig` on `org.gnome.Mutter.DisplayConfig` accepts `color-mode`, `rgb-range` and `underscanning` per monitor and stores them. It replaces the whole layout: start from `GetCurrentState` and change one value. Variable refresh rate is a mode of its own, with the id of the fixed one plus `+vrr`. `rgb-range`: 1 automatic, 2 full, 3 limited; `color-mode`: 0 default, 1 BT.2100 (HDR), 2 SDR native.
+- `max bpc` cannot be set that way, only through `maxbpc` in `monitors.xml`. GNOME writes it only if it is configured there. The service sets it directly.
 - `scaling mode`, `SCALING_FILTER`, `content type`, `aspect ratio` and `audio` are not written by GNOME.
 - `SetOutputCTM` on the same interface reports success but does nothing on Wayland.
 - Screenshots do not show the matrix; judge the result by eye or by reading `CTM` back.
@@ -103,7 +123,8 @@ Read the offered settings and ranges at run time; this table is only a reference
 ## Environment
 
 - Fedora 45, GNOME Shell and Mutter 51.2 on Wayland, kernel 7.3, SELinux enforcing, Rust 1.100, GTK 4.24, libadwaita 1.10.
-- Not installed on 2026-12-30: `gtk4-devel`, `libadwaita-devel`, `libdrm-devel`.
+- `rpm-build` pulls in `yama-ptrace-enable` through a weak dependency of `elfutils`. It sets `kernel.yama.ptrace_scope` to 0 for the whole computer. Remove it and set the value back to 1.
+- zbus 6 has no blocking interface; the service uses `zbus::block_on`.
 - Tests on the real screen: tell the owner first, limit the time, and restore the picture in a `finally` step. A mistake here can end the desktop session.
 
 ## Rejected alternatives

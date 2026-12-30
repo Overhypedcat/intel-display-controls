@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Intel Display Controls
+Comment=Saturation, warmth, gamma and signal settings of Intel graphics
+Exec=intel-display-controls
+Icon=com.overhypedcat.IntelDisplayControls
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=monitor;screen;color;saturation;hue;brightness;contrast;gamma;
+StartupNotify=true

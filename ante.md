@@ -13,14 +13,7 @@
 > - `## Screens` sketches each page on a frame of `frame` pixels: shapes at `x,y` with size `WxH`, later ones drawn on top, a shape inside another listed under it. The sketch is a reference: build the page responsive, as each shape's text and `note` say.
 > - In a screen, `-> P5` goes to page P5, or opens it if it is a dialog, sheet or pop-up; `=> P7` sends to part P7; `-> close` closes the dialog it is on.
 
-Status: planned, not built (2026-12-30). The basic method is proven on the target laptop: a matrix set through GNOME's connection changed the saturation visibly, stayed for the whole test and was removed cleanly. CLAUDE.md holds the evidence, the open risks and the reasons behind the plan.
-
-Build order:
-1. Prove the open risks with throwaway programs: the service running under systemd with SELinux enforcing, the curve before the matrix, wake and monitor changes, an external monitor. Drop or change what fails, here first.
-2. Display service with saturation only, from request to login restore, with unit tests.
-3. The remaining color and light settings, then the signal settings with their trial.
-4. The app, then the settings owned by GNOME.
-5. RPM package that installs with a double click, code review, UX test.
+Status: built (2026-12-30), waiting for the owner's test. Proven on the target laptop with its built-in panel. Not tested on hardware: external monitors, variable refresh rate, the xe driver. CLAUDE.md holds the evidence and the reasons behind the plan.
 
 ## Overview
 A simple desktop app for Linux that offers, per monitor, every picture setting the Intel graphics driver has: saturation, hue, warmth, brightness, contrast, gamma and the signal options of the monitor. It does what Intel's graphics app does on Windows. Changes show at once, survive login, sleep and monitor changes, and can always be undone.
@@ -79,7 +72,7 @@ A simple desktop app for Linux that offers, per monitor, every picture setting t
 - does: The only part with root rights. Applies the settings GNOME does not manage, keeps them applied and restores them at login
 - api: On the system bus: list monitors with their settings, ranges and values; change a setting; change it on trial; keep or undo the trial; reset a monitor. Signals: values changed, a failure began, a failure ended
 - tech.language: Rust
-- tech.framework: decide
+- tech.framework: zbus for D-Bus, drm for the driver
 - tech.hosting: systemd system service on the same computer
 
 ### P7: Request gate
@@ -125,7 +118,7 @@ A simple desktop app for Linux that offers, per monitor, every picture setting t
 - records: Monitor settings: user, monitor identity (maker, model, serial; the connector when these are missing), setting, value\nOriginal values: monitor identity, connector setting, value before the first change
 - lifetime: Until reset, or until the app is removed with its data
 - access: Only the display service writes it
-- tech.storage: decide
+- tech.storage: One JSON file, /var/lib/intel-display-controls/settings.json
 
 ### P12: GNOME
 - kind: external (a third-party API or platform the software uses but does not build, such as payments, email, maps, AI or sign-in)
@@ -171,13 +164,13 @@ A simple desktop app for Linux that offers, per monitor, every picture setting t
 ### P3: Main window
 - entry: yes
 - frame: 520x1028
-- E1 rect 0,0 520x48 | fill: surface | note: header bar with the window buttons of the system
-  - E2 rect 12,8 220x32: "Built-in display" | round: 8 | note: monitor chooser; plain text while there is only one monitor
+- E1 rect 0,0 520x48 | fill: surface | note: header bar with the window buttons of the system; without a monitor or without the service, the page shows only the reason instead of the groups
+  - E2 rect 150,8 180x32: "Built-in display" | round: 8 | note: monitor chooser in the middle of the bar; plain text while there is only one monitor
   - E3 rect 340,8 72x32: "Reset" => P6 [Display service] | round: 8 | note: sets everything on this monitor back to normal, the settings GNOME owns through P5; not clickable while everything is normal
 - E4 rect 16,60 488x56 | round: 12 | fill: surface | note: problem banner; takes no space unless something fails; disappears by itself when it works again
   - E5 text 32,78 456x20: "Saturation could not be applied" | note: what failed and why; wraps
 - E6 text 28,128 200x20: "Color" | note: group title
-- E7 rect 16,156 488x192 | round: 12 | fill: surface | note: Color sliders; each changes the picture while it is dragged; one scroll notch or arrow key is one step
+- E7 rect 16,156 488x192 | round: 12 | fill: surface | note: Color sliders, on a wide window next to Signal; a mark shows the normal value; each changes the picture while it is dragged; one scroll notch or arrow key is one step
   - E8 text 32,170 110x20: "Saturation" | note: label
   - E9 rect 150,172 270x16 => P6 [Display service] | round: 8 | fill: accent | note: slider: 0 to 200%, normal 100; 0 is black and white
   - E10 text 436,170 56x20: "100%" | note: current value
@@ -200,7 +193,7 @@ A simple desktop app for Linux that offers, per monitor, every picture setting t
   - E27 text 436,454 56x20: "100%" | note: current value
   - E28 text 32,502 110x20: "Gamma" | note: label
   - E29 rect 150,504 270x16 => P6 [Display service] | round: 8 | fill: accent | note: slider: 0.5 to 2.0, normal 1.0
-  - E30 text 436,502 56x20: "1.0" | note: current value
+  - E30 text 436,502 56x20: "1.00" | note: current value
 - E31 text 28,552 200x20: "Signal" | note: group title
 - E32 rect 16,580 488x432 | round: 12 | fill: surface | note: Choices sent to the monitor; a row exists only when this monitor has the setting; the built-in display has the first four and possibly the fifth
   - E33 text 32,594 200x20: "Color range" | note: label
@@ -245,7 +238,7 @@ A simple desktop app for Linux that offers, per monitor, every picture setting t
 - S9 end: The banner shows the reason until a retry succeeds, then disappears
 
 ### F2: Change a signal setting that could lose the picture
-- S10 step by P3 [Main window]: The user picks another choice; the row takes no more input until this is settled
+- S10 step by P3 [Main window]: The user picks another choice; the rows that need an answer take no more input until this is settled
 - S11 step by P8 [Keeper]: Applies it on trial and starts 15 seconds
 - S12 question by P4 [Keep changes]: Does the user keep it in time?
   - "yes" -> S13
