@@ -609,39 +609,51 @@ impl Ui {
             .collect();
         self.waiting.borrow_mut().retain(|(id, _), _| *id != monitor.id);
         self.exclusive(async move |ui, service| {
+            let mut errors = Vec::new();
             match service.reset(&monitor.id).await {
                 Ok(report) => {
-                    ui.untell();
                     ui.report.replace(report);
                 }
-                Err(e) => ui.tell(&format!("The monitor was not reset: {e}")),
+                Err(e) => errors.push(format!("The monitor was not reset: {e}")),
             }
             if !changes.is_empty() {
-                ui.ask_gnome_to_change(&monitor.connector, &changes).await;
+                errors.extend(ui.ask_gnome_to_change(&monitor.connector, &changes).await.err());
             }
+            ui.tell_outcome(&errors);
             ui.wake();
         });
     }
 
     fn change_in_gnome(self: &Rc<Self>, connector: String, changes: Vec<(Owned, u32)>) {
         self.exclusive(async move |ui, _| {
-            ui.ask_gnome_to_change(&connector, &changes).await;
+            let error = ui.ask_gnome_to_change(&connector, &changes).await.err();
+            ui.tell_outcome(error.as_slice());
             ui.wake();
         });
     }
 
-    async fn ask_gnome_to_change(self: &Rc<Self>, connector: &str, changes: &[(Owned, u32)]) {
+    async fn ask_gnome_to_change(
+        &self,
+        connector: &str,
+        changes: &[(Owned, u32)],
+    ) -> Result<(), String> {
         let gnome = self.gnome.borrow().clone();
         let result = match gnome {
             Some(gnome) => gnome.change(connector, changes).await,
             None => Err("GNOME cannot be reached".into()),
         };
-        if result.is_ok() {
-            self.untell();
-        }
-        if let Err(e) = result {
+        result.map_err(|e| {
             let names: Vec<_> = changes.iter().map(|c| c.0.label()).collect();
-            self.tell(&format!("GNOME did not change {}: {e}", names.join(", ")));
+            format!("GNOME did not change {}: {e}", names.join(", "))
+        })
+    }
+
+    /// An action has one outcome, so that a part that worked does not hide the
+    /// error of a part that failed.
+    fn tell_outcome(self: &Rc<Self>, errors: &[String]) {
+        match outcome(errors) {
+            Some(text) => self.tell(&text),
+            None => self.untell(),
         }
     }
 
@@ -791,4 +803,22 @@ impl Ui {
 /// Rows whose change has to be settled before the next one can start.
 fn waits_for_answer(key: &str) -> bool {
     choice_by_key(key).is_some_and(|c| c.trial) || Owned::ALL.iter().any(|o| o.key() == key)
+}
+
+/// The message for an action of several parts, or nothing if all of them worked.
+fn outcome(errors: &[String]) -> Option<String> {
+    (!errors.is_empty()).then(|| errors.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_part_that_worked_does_not_hide_an_error() {
+        let (a, b) = ("service".to_owned(), "GNOME".to_owned());
+        assert_eq!(outcome(&[]), None);
+        assert_eq!(outcome(&[a.clone()]).as_deref(), Some("service"));
+        assert_eq!(outcome(&[a, b]).as_deref(), Some("service\nGNOME"));
+    }
 }
