@@ -24,20 +24,27 @@ On Wayland only GNOME Shell may change the display. For each change, the service
 
 The service needs root because of that copy. It runs with two capabilities (`CAP_SYS_PTRACE`, `CAP_DAC_READ_SEARCH`), without network and with a read-only system. Settings are stored in `/var/lib/intel-display-controls/settings.json`.
 
-## Requirements
+## Installation
 
-- Intel graphics with the `i915` or `xe` driver
-- GNOME on Wayland
-- Fedora for the package
+Needs Fedora 45 with GNOME on Wayland, and Intel graphics with the `i915` or `xe` driver.
 
-Build and install the package from a fresh clone:
+Download [intel-display-controls.rpm](https://github.com/Overhypedcat/intel-display-controls/releases/latest/download/intel-display-controls.rpm) and open it with a double click, or run:
 
 ```sh
-sudo dnf install --setopt=install_weak_deps=False cargo gcc gtk4-devel libadwaita-devel rpm-build desktop-file-utils systemd-rpm-macros
-./packaging/build-rpm.sh
+sudo dnf install https://github.com/Overhypedcat/intel-display-controls/releases/latest/download/intel-display-controls.rpm
 ```
 
-Then open the file in `dist/` with a double click, or run `sudo dnf install ./dist/*.rpm`. The app appears as "Intel Display Controls".
+The app appears as "Intel Display Controls". It works at once, without a restart.
+
+### Build it yourself
+
+```sh
+git clone https://github.com/Overhypedcat/intel-display-controls.git
+cd intel-display-controls
+sudo dnf install --setopt=install_weak_deps=False cargo gcc gtk4-devel libadwaita-devel rpm-build desktop-file-utils systemd-rpm-macros
+./packaging/build-rpm.sh
+sudo dnf install ./dist/*.rpm
+```
 
 Run the tests with `cargo test`.
 
@@ -45,7 +52,7 @@ What the service does and why something failed is in its log: `journalctl -u int
 
 ## Notes
 
-- Tested with GNOME 51 on Fedora 45 and Alder Lake graphics (`i915`) with a built-in panel. External monitors and the `xe` driver are not tested yet.
+- Tested with GNOME 51 on Fedora 45 and Alder Lake graphics (`i915`) with a built-in panel. The `xe` driver is not tested yet.
 - Screenshots do not show the changed colors, because they are applied after GNOME has drawn the picture.
 - Reset the monitors before removing the package. Otherwise the last picture stays until the next login.
 - Removing the package also deletes the saved settings.

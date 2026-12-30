@@ -11,7 +11,8 @@ A desktop app for GNOME on Wayland that offers every picture setting the Intel g
 ## Build, test, install
 
 - Unit tests: `cargo test`. The keeper runs against a pretend computer (`service/src/keeper_tests.rs`), no display is touched.
-- Package: `./packaging/build-rpm.sh` puts the RPM into `dist/`. Install it with `sudo dnf install ./dist/*.rpm` (`reinstall` for the same version). Installing enables and starts the service.
+- Package: `./packaging/build-rpm.sh` puts the RPM into `dist/`. Install it with `sudo dnf install ./dist/*.rpm` (`reinstall` for the same version). Installing enables and starts the service. The script fails if the package would contain paths of the computer it is built on.
+- Release: raise `Version` in the spec and in `Cargo.toml`, build, then `gh release create v<version>` with the package attached as `intel-display-controls.rpm`. The name must stay without a version, because the README links to `releases/latest/download/`.
 - Log of the service: `journalctl -u intel-display-controls`. The app writes to stderr, so to the user journal when started from the desktop.
 - UI tests without touching the owner's desktop: run `gnome-shell --headless --unsafe-mode --virtual-monitor 1280x900 --no-x11 --wayland-display <name>` with its own `HOME`, `XDG_RUNTIME_DIR` and `dbus-daemon`, and give the app two more private buses with a pretend service and a pretend `org.gnome.Mutter.DisplayConfig`. Real input goes through `org.gnome.Mutter.RemoteDesktop` with a `ScreenCast` stream (needs `pipewire` in that session); turn off hot corners, and send one warm-up motion and key first, the first event of each new device is lost. Set `gtk-font-name=Adwaita Sans 11` in the `gtk-4.0/settings.ini` of that `HOME`: with the fallback font GTK leaves dotted traces of moved text, which do not appear with the real one.
 

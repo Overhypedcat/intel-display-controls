@@ -28,9 +28,12 @@ applies the settings and restores them at login.
 %autosetup
 
 %build
+# The package is public: no paths of the computer it is built on.
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build"
 cargo build --release --locked
 
 %check
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build"
 cargo test --release --locked
 desktop-file-validate packaging/%{app_id}.desktop
 
