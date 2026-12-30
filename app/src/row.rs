@@ -6,15 +6,19 @@ use adw::prelude::*;
 use gtk::glib;
 use idc_core::{message::ChoiceValue, settings::Slider};
 
-/// Keeps the columns of all sliders in line.
+/// What all sliders share: columns that are in line, and the page they are on.
 pub struct Columns {
     labels: gtk::SizeGroup,
     values: gtk::SizeGroup,
+    /// The page moved and the pointer has not moved since, so the wheel belongs
+    /// to the page, whatever arrives under the pointer.
+    pub page_moving: Rc<Cell<bool>>,
 }
 
 impl Columns {
-    pub fn new() -> Self {
+    pub fn new(page_moving: Rc<Cell<bool>>) -> Self {
         Self {
+            page_moving,
             labels: gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal),
             values: gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal),
         }
@@ -71,14 +75,16 @@ impl Row {
         let last = Cell::new(f64::NAN);
         let silent = quiet.clone();
         scale.connect_value_changed(move |scale| {
-            let snapped = slider.snap(scale.value());
-            value.set_label(&slider.text(snapped));
+            let snapped = slider.snap(slider.mirror(scale.value()));
+            let text = slider.text(snapped);
+            scale.update_property(&[gtk::accessible::Property::ValueText(&text)]);
+            value.set_label(&text);
             // Between two steps nothing is new.
             if last.replace(snapped) != snapped && !silent.get() {
                 changed(snapped);
             }
         });
-        scroll_by_steps(&scale, slider);
+        scroll_by_steps(&scale, slider, columns.page_moving.clone());
         Self { widget, control: Control::Slider { scale, slider }, quiet }
     }
 
@@ -108,8 +114,8 @@ impl Row {
         self.quiet.set(true);
         match &self.control {
             Control::Slider { scale, slider } => {
-                if slider.snap(scale.value()) != value {
-                    scale.set_value(value);
+                if slider.snap(slider.mirror(scale.value())) != value {
+                    scale.set_value(slider.mirror(value));
                 }
                 // The first value may equal the one the slider starts with.
                 scale.emit_by_name::<()>("value-changed", &[]);
@@ -124,15 +130,21 @@ impl Row {
 }
 
 /// One notch of the wheel is one step, whatever the length of the slider.
-fn scroll_by_steps(scale: &gtk::Scale, slider: &'static Slider) {
-    let wheel = gtk::EventControllerScroll::new(
-        gtk::EventControllerScrollFlags::BOTH_AXES,
-    );
-    wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
+fn scroll_by_steps(scale: &gtk::Scale, slider: &'static Slider, page_moving: Rc<Cell<bool>>) {
+    // The slider's own wheel handling would still act when this one stands back.
+    let own: Vec<gtk::EventControllerScroll> =
+        scale.observe_controllers().iter::<glib::Object>().flatten().filter_map(|c| c.downcast().ok()).collect();
+    for controller in own {
+        scale.remove_controller(&controller);
+    }
+    let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
     let travelled = Cell::new(0.0);
     let target = scale.downgrade();
     wheel.connect_scroll(move |wheel, dx, dy| {
         let Some(scale) = target.upgrade() else { return glib::Propagation::Proceed };
+        if page_moving.get() {
+            return glib::Propagation::Proceed;
+        }
         // A touchpad reports pixels, of which about ten feel like one step.
         let unit = if wheel.unit() == gtk::gdk::ScrollUnit::Surface { 10.0 } else { 1.0 };
         let total = travelled.get() + (dx - dy) / unit;

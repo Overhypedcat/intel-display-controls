@@ -83,6 +83,12 @@ impl Slider {
         (snapped * 1000.0).round() / 1000.0
     }
 
+    /// Where a value lies on the slider, and the other way round. Warmth counts in
+    /// kelvins, of which a warm picture has fewer, so its slider runs backwards.
+    pub fn mirror(&self, value: f64) -> f64 {
+        if self.key == "warmth" { self.min + self.max - value } else { value }
+    }
+
     /// The value as the user reads it.
     pub fn text(&self, value: f64) -> String {
         match self.key {
@@ -130,6 +136,16 @@ mod tests {
     fn every_normal_value_is_a_step() {
         for s in SLIDERS {
             assert_eq!(s.snap(s.normal), s.normal, "{}", s.key);
+        }
+    }
+
+    #[test]
+    fn warm_is_on_the_right() {
+        let warmth = slider_by_key("warmth").unwrap();
+        assert_eq!(warmth.mirror(warmth.max), warmth.min);
+        for s in SLIDERS {
+            assert_eq!(s.mirror(s.mirror(s.min)), s.min, "{}", s.key);
+            assert_eq!(s.mirror(s.normal), s.normal, "{}", s.key);
         }
     }
 

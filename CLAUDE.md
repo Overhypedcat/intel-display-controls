@@ -13,7 +13,7 @@ A desktop app for GNOME on Wayland that offers every picture setting the Intel g
 - Unit tests: `cargo test`. The keeper runs against a pretend computer (`service/src/keeper_tests.rs`), no display is touched.
 - Package: `./packaging/build-rpm.sh` puts the RPM into `dist/`. Install it with `sudo dnf install ./dist/*.rpm` (`reinstall` for the same version). Installing enables and starts the service.
 - Log of the service: `journalctl -u intel-display-controls`. The app writes to stderr, so to the user journal when started from the desktop.
-- UI tests without touching the owner's desktop: run `gnome-shell --headless --unsafe-mode --virtual-monitor 1280x900 --no-x11 --wayland-display <name>` with its own `HOME`, `XDG_RUNTIME_DIR` and `dbus-daemon`, and give the app two more private buses with a pretend service and a pretend `org.gnome.Mutter.DisplayConfig`. Real input goes through `org.gnome.Mutter.RemoteDesktop` with a `ScreenCast` stream (needs `pipewire` in that session); turn off hot corners, and send one warm-up motion and key first, the first event of each new device is lost. Do not force `GSK_RENDERER=cairo`: it leaves dotted traces that the normal renderer does not.
+- UI tests without touching the owner's desktop: run `gnome-shell --headless --unsafe-mode --virtual-monitor 1280x900 --no-x11 --wayland-display <name>` with its own `HOME`, `XDG_RUNTIME_DIR` and `dbus-daemon`, and give the app two more private buses with a pretend service and a pretend `org.gnome.Mutter.DisplayConfig`. Real input goes through `org.gnome.Mutter.RemoteDesktop` with a `ScreenCast` stream (needs `pipewire` in that session); turn off hot corners, and send one warm-up motion and key first, the first event of each new device is lost. Set `gtk-font-name=Adwaita Sans 11` in the `gtk-4.0/settings.ini` of that `HOME`: with the fallback font GTK leaves dotted traces of moved text, which do not appear with the real one.
 
 ## Architecture
 
@@ -24,6 +24,8 @@ A desktop app for GNOME on Wayland that offers every picture setting the Intel g
 - A monitor without a serial number always has its connector in its id (`LGD-0739-00000000@eDP-1`), so the id never depends on which other monitors are connected.
 - After an update of GNOME Shell the running one shows up as `/usr/bin/gnome-shell (deleted)`; `driver.rs` accepts that.
 - Driver values travel as `f64`. Convert them with their sign (`to_message`, `from_message`): the sound setting uses -2 and -1.
+- The slider for warmth runs backwards (`Slider::mirror`): warm is on the right, and has fewer kelvins.
+- The wheel changes a slider only if the pointer moved since the page last scrolled (`page_moving`); otherwise scrolling the page would change whatever slider arrives under the pointer.
 - `originals` in the settings file holds connector values from before the first change and is written before a trial starts, so a crash in a trial still goes back.
 
 ## Decisions by the owner

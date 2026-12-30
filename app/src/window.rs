@@ -41,6 +41,7 @@ struct Ui {
     reset: gtk::Button,
     banner: adw::Banner,
     pages: gtk::Stack,
+    viewport: gtk::Viewport,
     empty: adw::StatusPage,
     left: gtk::Box,
     right: gtk::Box,
@@ -64,6 +65,10 @@ struct Ui {
     sending: RefCell<Option<(String, String)>>,
     /// A change that has to be settled before the next one.
     busy: Cell<bool>,
+    /// The row to give the keyboard back to once it can be used again.
+    refocus: RefCell<Option<String>>,
+    toast: RefCell<Option<(String, adw::Toast)>>,
+    page_moving: Rc<Cell<bool>>,
     question: RefCell<Option<Question>>,
     wake: async_channel::Sender<()>,
 }
@@ -136,11 +141,15 @@ fn build(app: &adw::Application, wake: async_channel::Sender<()>) -> Ui {
     columns.append(&left);
     columns.append(&right);
     let clamp = adw::Clamp::builder().maximum_size(640).child(&columns).build();
+    let viewport = gtk::Viewport::builder().child(&clamp).scroll_to_focus(true).build();
     let scroller = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         .propagate_natural_height(true)
-        .child(&clamp)
+        .child(&viewport)
         .build();
+    let page_moving = Rc::new(Cell::new(false));
+    let moving = page_moving.clone();
+    scroller.vadjustment().connect_value_changed(move |_| moving.set(true));
     let empty = adw::StatusPage::builder().icon_name("video-display-symbolic").build();
     let pages = gtk::Stack::builder().vhomogeneous(false).build();
     pages.add_named(&gtk::Box::default(), Some("start"));
@@ -163,6 +172,17 @@ fn build(app: &adw::Application, wake: async_channel::Sender<()>) -> Ui {
         .content(&view)
         .build();
 
+    // Measured on the window, which stands still while the page moves.
+    let pointer = gtk::EventControllerMotion::new();
+    pointer.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let (moving, last) = (page_moving.clone(), Cell::new((f64::NAN, f64::NAN)));
+    pointer.connect_motion(move |_, x, y| {
+        if last.replace((x, y)) != (x, y) {
+            moving.set(false);
+        }
+    });
+    window.add_controller(pointer);
+
     // A wide window shows the two halves next to each other.
     let wide = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
         adw::BreakpointConditionLengthType::MinWidth,
@@ -171,7 +191,7 @@ fn build(app: &adw::Application, wake: async_channel::Sender<()>) -> Ui {
     ));
     wide.add_setter(&columns, "orientation", Some(&gtk::Orientation::Horizontal.to_value()));
     wide.add_setter(&columns, "homogeneous", Some(&true.to_value()));
-    wide.add_setter(&clamp, "maximum-size", Some(&1280.to_value()));
+    wide.add_setter(&clamp, "maximum-size", Some(&i32::MAX.to_value()));
     window.add_breakpoint(wide);
 
     Ui {
@@ -183,6 +203,7 @@ fn build(app: &adw::Application, wake: async_channel::Sender<()>) -> Ui {
         reset,
         banner,
         pages,
+        viewport,
         empty,
         left,
         right,
@@ -199,6 +220,9 @@ fn build(app: &adw::Application, wake: async_channel::Sender<()>) -> Ui {
         waiting: RefCell::default(),
         sending: RefCell::default(),
         busy: Cell::default(),
+        refocus: RefCell::default(),
+        toast: RefCell::default(),
+        page_moving,
         question: RefCell::default(),
         wake,
     }
@@ -346,6 +370,15 @@ impl Ui {
                 row.widget.set_sensitive(idle);
             }
         }
+        if idle {
+            self.viewport.set_scroll_to_focus(true);
+        }
+        if idle
+            && let Some(key) = self.refocus.take()
+            && let Some(row) = self.rows.borrow().get(&key)
+        {
+            row.widget.grab_focus();
+        }
     }
 
     fn show_names(&self) {
@@ -443,7 +476,7 @@ impl Ui {
                 side.remove(&child);
             }
         }
-        let columns = Columns::new();
+        let columns = Columns::new(self.page_moving.clone());
         let mut rows = BTreeMap::new();
         for (title, part) in [("Color", Part::Matrix), ("Light", Part::Curve)] {
             let group = adw::PreferencesGroup::builder().title(title).build();
@@ -531,6 +564,7 @@ impl Ui {
             while let Some(((monitor, key), value)) = next {
                 match service.set(&monitor, &key, value).await {
                     Ok(report) => {
+                        ui.untell();
                         ui.report.replace(report);
                     }
                     Err(e) => {
@@ -554,6 +588,7 @@ impl Ui {
         self.exclusive(async move |ui, service| {
             match service.start_trial(&monitor, &key, value).await {
                 Ok(report) => {
+                    ui.untell();
                     ui.report.replace(report);
                 }
                 Err(e) => {
@@ -576,6 +611,7 @@ impl Ui {
         self.exclusive(async move |ui, service| {
             match service.reset(&monitor.id).await {
                 Ok(report) => {
+                    ui.untell();
                     ui.report.replace(report);
                 }
                 Err(e) => ui.tell(&format!("The monitor was not reset: {e}")),
@@ -594,12 +630,15 @@ impl Ui {
         });
     }
 
-    async fn ask_gnome_to_change(&self, connector: &str, changes: &[(Owned, u32)]) {
+    async fn ask_gnome_to_change(self: &Rc<Self>, connector: &str, changes: &[(Owned, u32)]) {
         let gnome = self.gnome.borrow().clone();
         let result = match gnome {
             Some(gnome) => gnome.change(connector, changes).await,
             None => Err("GNOME cannot be reached".into()),
         };
+        if result.is_ok() {
+            self.untell();
+        }
         if let Err(e) = result {
             let names: Vec<_> = changes.iter().map(|c| c.0.label()).collect();
             self.tell(&format!("GNOME did not change {}: {e}", names.join(", ")));
@@ -627,6 +666,19 @@ impl Ui {
     }
 
     fn show_busy(&self) {
+        // Switching off the row with the focus moves the focus to the next one.
+        // The page must not follow it, and the row gets the focus back later.
+        self.viewport.set_scroll_to_focus(false);
+        let focus = gtk::prelude::RootExt::focus(&self.window);
+        let holder = self.rows.borrow().iter().find_map(|(key, row)| {
+            let inside = focus.as_ref().is_some_and(|f| {
+                f == row.widget.upcast_ref::<gtk::Widget>() || f.is_ancestor(&row.widget)
+            });
+            (inside && waits_for_answer(key)).then(|| key.clone())
+        });
+        if holder.is_some() {
+            self.refocus.replace(holder);
+        }
         self.reset.set_sensitive(false);
         for (key, row) in &*self.rows.borrow() {
             if waits_for_answer(key) {
@@ -636,10 +688,33 @@ impl Ui {
     }
 
     /// A one-time failure. What keeps failing is shown in the banner instead.
-    fn tell(&self, text: &str) {
+    fn tell(self: &Rc<Self>, text: &str) {
+        let shown = self.toast.borrow().as_ref().is_some_and(|(shown, _)| shown == text);
+        if shown {
+            return;
+        }
         eprintln!("{text}");
-        let toast = adw::Toast::builder().title(text).use_markup(false).timeout(8).build();
-        self.toasts.add_toast(toast);
+        self.untell();
+        // The title of a toast is cut off when it is long; this one wraps.
+        let label = gtk::Label::builder().label(text).wrap(true).xalign(0.0).build();
+        let toast = adw::Toast::builder().custom_title(&label).timeout(8).build();
+        toast.connect_dismissed(glib::clone!(
+            #[weak(rename_to = ui)]
+            self,
+            move |toast| {
+                ui.toast.borrow_mut().take_if(|(_, shown)| shown == toast);
+            }
+        ));
+        self.toasts.add_toast(toast.clone());
+        self.toast.replace(Some((text.to_owned(), toast)));
+    }
+
+    /// Something worked, so an earlier failure is over.
+    fn untell(&self) {
+        let old = self.toast.take();
+        if let Some((_, toast)) = old {
+            toast.dismiss();
+        }
     }
 
     fn show_question(self: &Rc<Self>) {
@@ -698,6 +773,7 @@ impl Ui {
             ui.exclusive(async move |ui, service| {
                 match service.settle(id, keep).await {
                     Ok(report) => {
+                        ui.untell();
                         ui.report.replace(report);
                     }
                     Err(e) => {
