@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=com.overhypedcat.IntelDisplayControls
+Exec=/bin/false
+User=root
+SystemdService=intel-display-controls.service
